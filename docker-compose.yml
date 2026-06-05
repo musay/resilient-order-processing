@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: order-postgres
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+      POSTGRES_DB: orders
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  inventory-service:
+    build:
+      context: ./inventory-service
+      dockerfile: Dockerfile
+    container_name: inventory-service
+    ports:
+      - "8081:8081"
+    environment:
+      - SERVER_PORT=8081
+      - APP_INVENTORY_FAILURE_RATE=0.0
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  payment-gateway-stub:
+    build:
+      context: ./payment-gateway-stub
+      dockerfile: Dockerfile
+    container_name: payment-gateway-stub
+    ports:
+      - "8082:8082"
+    environment:
+      - SERVER_PORT=8082
+      # Simulate payment gateway latency (ms)
+      - APP_PAYMENT_LATENCY_MS=1500
+      # Simulate payment gateway failure rate (0.0 - 1.0)
+      - APP_PAYMENT_FAILURE_RATE=0.2
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/orders
+      - SPRING_DATASOURCE_USERNAME=orders
+      - SPRING_DATASOURCE_PASSWORD=orders
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+    container_name: order-service
+    ports:
+      - "8080:8080"
+    environment:
+      - SERVER_PORT=8080
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/orders
+      - SPRING_DATASOURCE_USERNAME=orders
+      - SPRING_DATASOURCE_PASSWORD=orders
+      - APP_INVENTORY_SERVICE_URL=http://inventory-service:8081
+      - APP_PAYMENT_GATEWAY_URL=http://payment-gateway-stub:8082
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      payment-gateway-stub:
+        condition: service_healthy
+
+volumes:
+  pgdata:
